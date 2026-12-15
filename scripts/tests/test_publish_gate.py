@@ -34,6 +34,10 @@ class GitHubFixture:
         raise AssertionError('Unexpected fixture request '+method+' '+path)
 
 class PublishGateTest(unittest.TestCase):
+    def setUp(self):
+        # Fixture publications must never write fake releases to the Actions summary.
+        boundary=patch.object(release,'summary',lambda text:None)
+        boundary.start();self.addCleanup(boundary.stop)
     def fixture(self,root,complete=True):
         output=root/'output';output.mkdir()
         data={'AutoProxy.apk':b'fixture apk'}
