@@ -1,0 +1,107 @@
+name: AutoProxy automatic core updates
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      verify_build:
+        description: Build and validate without publishing, even when no core update exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autoproxy-release
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      AUTO_WORK: ${{ runner.temp }}/autoproxy-project
+      AUTO_PLAN: ${{ runner.temp }}/autoproxy-plan.json
+    steps:
+      - name: Check out reviewed release controller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check official upstream release
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERIFY_BUILD: ${{ inputs.verify_build && '1' || '0' }}
+        run: |
+          extra=()
+          if [ "$VERIFY_BUILD" = '1' ]; then extra+=(--verify-build); fi
+          python3 scripts/auto_release.py check --work "$AUTO_WORK" --plan "$AUTO_PLAN" "${extra[@]}"
+      - name: Test release validation policy
+        env:
+          AUTOPROXY_TEST_SOURCE: ${{ env.AUTO_WORK }}
+        run: python3 -m unittest discover -s scripts/tests -v
+      - name: Set up JDK 17
+        if: steps.check.outputs.build == 'true'
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android SDK
+        if: steps.check.outputs.build == 'true'
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Validate signatures, core ABI and matching source
+        if: steps.check.outputs.build == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/auto_release.py stage --work "$AUTO_WORK" --plan "$AUTO_PLAN"
+      - name: Restore private signing identity outside source workspace
+        if: steps.check.outputs.build == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.AUTOPROXY_KEYSTORE_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import base64,os
+          from pathlib import Path
+          raw=os.environ.get('KEYSTORE_BASE64')
+          if not raw: raise SystemExit('AutoProxy signing secret is missing')
+          path=Path(os.environ['RUNNER_TEMP'])/'autoproxy-signing.jks'
+          descriptor=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+          with os.fdopen(descriptor,'wb') as output: output.write(base64.b64decode(raw,validate=True))
+          PY
+      - name: Run app tests, lint and signed release build
+        if: steps.check.outputs.build == 'true'
+        env:
+          AUTOPROXY_KEYSTORE: ${{ runner.temp }}/autoproxy-signing.jks
+          AUTOPROXY_STORE_PASSWORD: ${{ secrets.AUTOPROXY_STORE_PASSWORD }}
+          AUTOPROXY_KEY_PASSWORD: ${{ secrets.AUTOPROXY_KEY_PASSWORD }}
+          AUTOPROXY_KEY_ALIAS: autoproxy
+          AUTOPROXY_LIVE_NETWORK: '1'
+        run: python3 scripts/auto_release.py build --work "$AUTO_WORK" --plan "$AUTO_PLAN"
+      - name: Verify APK and package corresponding source
+        if: steps.check.outputs.build == 'true'
+        env:
+          AUTOPROXY_KEYSTORE: ${{ runner.temp }}/autoproxy-signing.jks
+          AUTOPROXY_STORE_PASSWORD: ${{ secrets.AUTOPROXY_STORE_PASSWORD }}
+          AUTOPROXY_KEY_PASSWORD: ${{ secrets.AUTOPROXY_KEY_PASSWORD }}
+          AUTOPROXY_KEY_ALIAS: autoproxy
+        run: python3 scripts/auto_release.py package --work "$AUTO_WORK" --plan "$AUTO_PLAN"
+      - name: Publish only after all checks pass
+        if: steps.check.outputs.build == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/auto_release.py publish --work "$AUTO_WORK" --plan "$AUTO_PLAN"
+      - name: Remove temporary signing file
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          directory=Path(os.environ['RUNNER_TEMP']).resolve()
+          path=(directory/'autoproxy-signing.jks').resolve()
+          if path.parent!=directory: raise SystemExit('Unexpected cleanup path')
+          path.unlink(missing_ok=True)
+          PY
