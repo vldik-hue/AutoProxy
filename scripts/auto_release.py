@@ -4,7 +4,7 @@ No secret is needed for discovery or native validation. The signing key is only
 provided to the build/package steps, outside the source checkout.
 """
 from pathlib import Path
-import argparse,base64,hashlib,io,json,os,re,shutil,subprocess,sys,time,urllib.error,urllib.parse,urllib.request,zipfile
+import argparse,base64,datetime,hashlib,io,json,os,re,shutil,subprocess,sys,time,urllib.error,urllib.parse,urllib.request,zipfile
 from release_policy import version,next_release,safe_extract,validate_contract,validate_elf,validate_dependencies,verify_reports
 
 CONTROL=Path(__file__).resolve().parents[1]
@@ -78,6 +78,21 @@ def summary(text):
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf-8') as output: output.write(text+'\n\n')
 
+def record_check(plan):
+    if os.environ.get('GITHUB_ACTIONS')!='true': return
+    path='/repos/'+REPO+'/contents/ci/upstream-check.json'
+    previous=None
+    try: previous=api('GET',path)
+    except urllib.error.HTTPError as error:
+        if error.code!=404: raise
+    if previous:
+        old=json.loads(base64.b64decode(previous['content']))
+        if old.get('schema')!='autoproxy-core-check-v1': raise ValueError('Refusing to overwrite unrelated status file')
+    status={'schema':'autoproxy-core-check-v1','checked_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'phase':'discovery','autoproxy_version':plan['manifest']['versionName'],'embedded_core':plan['current_core']['version'],'upstream_version':plan['upstream_release']['tag_name'].removeprefix('v'),'update_available':plan['upgrade'],'workflow_run':os.environ.get('GITHUB_RUN_ID')}
+    data={'message':'Record upstream release check','content':base64.b64encode((json.dumps(status,indent=2)+'\n').encode('utf-8')).decode('ascii')}
+    if previous: data['sha']=previous['sha']
+    api('PUT',path,data)
+
 def extract_current(release,manifest,work):
     name='AutoProxy-'+manifest['versionName']+'-source.zip'
     if work.exists() and any(work.iterdir()): raise ValueError('Workspace must be empty')
@@ -105,6 +120,7 @@ def check(work,plan_file,verify=False):
     name,code=next_release(manifest['versionName'],manifest['versionCode']) if upgrade else (manifest['versionName'],manifest['versionCode'])
     plan={'base_release':current,'manifest':manifest,'upstream_release':upstream,'current_core':current_core,'upgrade':upgrade,'build':build,'publish':upgrade and not verify,'versionName':name,'versionCode':code}
     save(plan_file,plan)
+    record_check(plan)
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as output:
             output.write('build='+str(build).lower()+'\npublish='+str(plan['publish']).lower()+'\n')
