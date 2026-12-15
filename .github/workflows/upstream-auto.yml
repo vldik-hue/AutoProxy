@@ -24,8 +24,8 @@ jobs:
     permissions:
       contents: write
     env:
-      AUTO_WORK: ${{ runner.temp }}/autoproxy-project
-      AUTO_PLAN: ${{ runner.temp }}/autoproxy-plan.json
+      AUTO_WORK: ${{ github.workspace }}/.autoproxy-project
+      AUTO_PLAN: ${{ github.workspace }}/.autoproxy-plan.json
     steps:
       - name: Check out reviewed release controller
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
