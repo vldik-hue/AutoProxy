@@ -178,6 +178,8 @@ def stage(work,plan_file):
         new_source=work/'.tools/upstream-source'
         safe_extract(download('https://api.github.com/repos/'+UPSTREAM+'/zipball/'+ref['sha'],256*1024*1024),new_source,strip_root=True)
         old_source=work/'vendor/tgwsproxy-upstream'
+        if not (new_source/'LICENSE').is_file() or (new_source/'LICENSE').read_bytes()!=(old_source/'LICENSE').read_bytes():
+            raise ValueError('Upstream license changed; review before redistribution')
         validate_contract(old_source/'native',new_source/'native')
         validate_runtime_interface(work,new_source/'native')
         with zipfile.ZipFile(io.BytesIO(upstream_apk)) as archive: native=archive.read('lib/arm64-v8a/libtgwsproxy.so')
@@ -207,12 +209,23 @@ def stage(work,plan_file):
         text,count=re.subn(r"(add_argument\('--version-code', type=int, default=)\d+",lambda m:m[1]+str(plan['versionCode']),text)
         if count!=1: raise ValueError('Build default version format changed')
         builder.write_text(text,encoding='utf-8')
+        quick=work/'docs/QUICK_START.md'
+        quick.write_text(re.sub(r'AutoProxy-\d+\.\d+\.\d+(?:-personal)?\.apk','AutoProxy.apk',quick.read_text(encoding='utf-8')),encoding='utf-8')
+        changelog=work/'docs/CHANGELOG.md';text=changelog.read_text(encoding='utf-8')
+        note=f'## {plan["versionName"]} — автоматическое обновление ядра\n\n- Сетевое ядро Regstar2 TgWsProxy обновлено до {core_name}; исходники точного commit приложены.\n- Подпись приложения и пользовательские настройки сохраняются.\n- Сборочные проверки выполнены; этот автоматический выпуск не испытан на телефоне разработчиком.\n\n'
+        head,separator,tail=text.partition('\n')
+        changelog.write_text(head+'\n\n'+note+tail.lstrip('\n'),encoding='utf-8')
+        readme=work/'README.md';text=readme.read_text(encoding='utf-8')
+        text=re.sub(r'\A# AutoProxy[^\n]*','# AutoProxy '+plan['versionName'],text,count=1)
+        readme.write_text(text,encoding='utf-8')
     validate_elf(core_path.read_bytes())
     # Copy only reviewed automation helpers, never any deployment credentials.
     for name in ['prepare_release.py','support_config.py','SignSupport.java','VerifySupport.java','release_policy.py','auto_release.py']:
         shutil.copy2(CONTROL/'scripts'/name,work/'scripts'/name)
     shutil.copytree(CONTROL/'scripts/tests',work/'scripts/tests',dirs_exist_ok=True,ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copytree(CONTROL/'ci',work/'ci',dirs_exist_ok=True)
+    (work/'.github/workflows').mkdir(parents=True,exist_ok=True)
+    shutil.copy2(CONTROL/'.github/workflows/upstream-auto.yml',work/'.github/workflows/upstream-auto.yml')
     summary('Проверки происхождения ядра, ARM64 и интерфейса выполнены. Подготовлена '+plan['versionName']+'.')
 
 def source_zip(work,path):
