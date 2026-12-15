@@ -1,6 +1,6 @@
 # AutoProxy
 
-**[⬇ Скачать AutoProxy 0.2.4 для Android — APK, 19 МБ](https://github.com/vldik-hue/AutoProxy/releases/download/v0.2.4/AutoProxy-0.2.4.apk)**
+**[⬇ Скачать AutoProxy для Android (APK)](https://github.com/vldik-hue/AutoProxy/releases/latest/download/AutoProxy.apk)**
 
 Бесплатный прокси для Telegram: постоянное подключение или экономичный режим с ночной паузой. Android 8.0 и новее, ARM64.
 
@@ -11,10 +11,10 @@
 <details>
 <summary>Исходники, лицензия и подробности</summary>
 
-[Исходный код и лицензии](https://github.com/vldik-hue/AutoProxy/releases/download/v0.2.4/AutoProxy-0.2.4-source.zip) · [Инструкция](https://github.com/vldik-hue/AutoProxy/releases/download/v0.2.4/INSTALL.txt) · [Изменения](https://github.com/vldik-hue/AutoProxy/releases/download/v0.2.4/CHANGELOG.txt).
+[Исходники, лицензии, инструкция и изменения — на странице актуального выпуска](https://github.com/vldik-hue/AutoProxy/releases/latest).
 
-Для установки эти файлы не нужны. AutoProxy распространяется по GPL-3.0. Сетевое ядро — Regstar2 TgWsProxy 1.11.10; соответствующие исходники и уведомления о лицензиях включены в архив.
+Для установки эти файлы не нужны. AutoProxy распространяется по GPL-3.0. Исходники сетевого ядра и уведомления о лицензиях включены в архив каждого выпуска.
 
-Доступность соединения зависит от сети. Android может задерживать фоновые окна; экономия батареи пока не измерена. Сборка 0.2.4 прошла 58 JVM-тестов и проверку подписи; интерфейс этой версии на телефоне разработчиком не испытан.
+Доступность соединения зависит от сети. Android может задерживать фоновые окна; экономия батареи пока не измерена.
 
 </details>
