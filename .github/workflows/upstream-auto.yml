@@ -50,12 +50,21 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Set up Android command-line tools
-        if: steps.check.outputs.build == 'true'
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
       - name: Prepare Android SDK
         if: steps.check.outputs.build == 'true'
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+        run: |
+          python3 - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          sdk=Path(os.environ.get('ANDROID_HOME',os.environ.get('ANDROID_SDK_ROOT','/usr/local/lib/android/sdk')))
+          manager=sdk/'cmdline-tools/latest/bin/sdkmanager'
+          if not manager.is_file(): raise SystemExit('Android command-line tools are missing from the pinned runner image')
+          licenses=subprocess.run([str(manager),'--licenses'],input='y\n'*100,text=True,capture_output=True)
+          if licenses.returncode: raise SystemExit('Android SDK license preparation failed: '+licenses.stderr[-1000:])
+          subprocess.run([str(manager),'platforms;android-36','build-tools;36.0.0'],check=True)
+          with open(os.environ['GITHUB_ENV'],'a') as output:
+              output.write('ANDROID_HOME='+str(sdk)+'\nANDROID_SDK_ROOT='+str(sdk)+'\n')
+          PY
       - name: Validate signatures, core ABI and matching source
         if: steps.check.outputs.build == 'true'
         env:
