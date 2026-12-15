@@ -226,7 +226,14 @@ def stage(work,plan_file):
         if count!=1: raise ValueError('Build default version format changed')
         builder.write_text(text,encoding='utf-8')
         quick=work/'docs/QUICK_START.md'
-        quick.write_text(re.sub(r'AutoProxy-\d+\.\d+\.\d+(?:-personal)?\.apk','AutoProxy.apk',quick.read_text(encoding='utf-8')),encoding='utf-8')
+        quick_text=re.sub(r'AutoProxy-\d+\.\d+\.\d+(?:-personal)?\.apk','AutoProxy.apk',quick.read_text(encoding='utf-8'))
+        quick_text=re.sub(r'Сейчас канал релизов ещё не опубликован:[^\n]*','Канал обновлений опубликован: https://github.com/'+REPO+'/releases/latest . Наличие новой версии можно проверить в AutoProxy в блоке «Обновления».',quick_text)
+        quick.write_text(quick_text,encoding='utf-8')
+        notices=work/'THIRD_PARTY_NOTICES.md';text=notices.read_text(encoding='utf-8')
+        text=text.replace('Regstar2 TgWsProxy '+plan['current_core']['version'],'Regstar2 TgWsProxy '+core_name).replace('/releases/tag/v'+plan['current_core']['version'],'/releases/tag/v'+core_name)
+        text=text.replace('Corresponding source commit: '+plan['current_core']['commit'],'Corresponding source commit: '+ref['sha'])
+        text=re.sub(r'AutoProxy [0-9]+\.[0-9]+\.[0-9]+ includes the unmodified ARM64 libtgwsproxy.so','AutoProxy '+plan['versionName']+' includes the unmodified ARM64 libtgwsproxy.so',text,count=1)
+        notices.write_text(text,encoding='utf-8')
         changelog=work/'docs/CHANGELOG.md';text=changelog.read_text(encoding='utf-8')
         note=f'## {plan["versionName"]} — автоматическое обновление ядра\n\n- Сетевое ядро Regstar2 TgWsProxy обновлено до {core_name}; исходники точного commit приложены.\n- Подпись приложения и пользовательские настройки сохраняются.\n- Сборочные проверки выполнены; этот автоматический выпуск не испытан на телефоне разработчиком.\n\n'
         head,separator,tail=text.partition('\n')
