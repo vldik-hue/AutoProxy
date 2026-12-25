@@ -13,6 +13,21 @@ ROOT=Path(__file__).resolve().parent.parent
 CERT='c06bee8cf3295472e225c65bc11ed81805daf22a4fe9d20ed7f1a74d4a956725'
 REPO='vldik-hue/AutoProxy'
 
+def verify_update_channel(output:Path, version:str):
+    """Keep the frozen 0.2.4/0.2.6 updater and the stable public URL working."""
+    manifest=json.loads((output/'update.json').read_text(encoding='utf-8'))
+    legacy_name=f'AutoProxy-{version}-personal.apk'
+    expected=f'https://github.com/{REPO}/releases/download/v{version}/{legacy_name}'
+    if not re.fullmatch(r'https://github\.com/'+REPO+r'/releases/download/[A-Za-z0-9._-]+/AutoProxy-[A-Za-z0-9._-]+-personal\.apk',expected):
+        raise ValueError('Release URL is incompatible with installed updaters')
+    digest=hashlib.sha256((output/'AutoProxy.apk').read_bytes()).hexdigest()
+    if manifest.get('versionName')!=version or manifest.get('downloadUrl')!=expected or manifest.get('sha256')!=digest:
+        raise ValueError('Update metadata is incompatible with installed updaters')
+    if hashlib.sha256((output/legacy_name).read_bytes()).hexdigest()!=digest:
+        raise ValueError('Stable and legacy APK names must contain the same APK')
+    return manifest
+
+
 def prepare(apk:Path, source:Path, output:Path, support_config:Path|None=None):
     sdk=Path(os.environ.get('ANDROID_HOME',os.environ.get('ANDROID_SDK_ROOT',ROOT/'.tools/sdk')))
     java=Path(os.environ.get('JAVA_HOME',ROOT/'.tools/jdk/jdk-17.0.21.1+2'))/'bin'/('java.exe' if os.name=='nt' else 'java')
@@ -45,18 +60,22 @@ def prepare(apk:Path, source:Path, output:Path, support_config:Path|None=None):
     output.mkdir(parents=True,exist_ok=True)
     target=output/name
     if target.resolve()!=apk.resolve(): shutil.copy2(apk,target)
+    legacy_name=f'AutoProxy-{version}-personal.apk'
+    legacy_target=output/legacy_name
+    if legacy_target.resolve()!=apk.resolve(): shutil.copy2(apk,legacy_target)
     source_target=output/f'AutoProxy-{version}-source.zip'
     if source_target.resolve()!=source.resolve(): shutil.copy2(source,source_target)
-    manifest={'versionCode':int(package[2]),'versionName':version,'downloadUrl':f'https://github.com/{REPO}/releases/download/v{version}/{name}',
+    manifest={'versionCode':int(package[2]),'versionName':version,'downloadUrl':f'https://github.com/{REPO}/releases/download/v{version}/{legacy_name}',
         'sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),'signingCertificateSha256':cert[1],'minSdk':min_sdk,'abi':'arm64-v8a'}
     with zipfile.ZipFile(apk) as archive:
         config=json.loads(support_config.read_text(encoding='utf-8') if support_config else archive.read('assets/support-default.json').decode('utf-8'))
     from support_config import sign_config
     manifest['support']=sign_config(config)
     (output/'update.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
+    verify_update_channel(output,version)
     for name,data in texts.items():
         (output/name).write_bytes(data)
-    assets=[target,source_target,output/'update.json',output/'INSTALL.txt',output/'CHANGELOG.txt',output/'LICENSE']
+    assets=[target,legacy_target,source_target,output/'update.json',output/'INSTALL.txt',output/'CHANGELOG.txt',output/'LICENSE']
     (output/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+path.name+'\n' for path in assets),encoding='utf-8')
     # A self-contained bundle for manual distribution, including corresponding source.
     with zipfile.ZipFile(output.parent/f'AutoProxy-{version}-for-users.zip','w',zipfile.ZIP_DEFLATED) as archive:

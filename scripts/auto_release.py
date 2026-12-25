@@ -6,6 +6,7 @@ provided to the build/package steps, outside the source checkout.
 from pathlib import Path
 import argparse,base64,datetime,hashlib,io,json,os,re,shutil,subprocess,sys,time,urllib.error,urllib.parse,urllib.request,zipfile
 from release_policy import version,next_release,safe_extract,validate_contract,validate_elf,validate_dependencies,verify_reports
+from prepare_release import verify_update_channel
 
 CONTROL=Path(__file__).resolve().parents[1]
 REPO='vldik-hue/AutoProxy'
@@ -282,6 +283,7 @@ def package(work,plan_file):
     output=work/'dist/automatic-release';prepare(apk,source,output)
     meta=json.loads((output/'update.json').read_text());meta['upstream']=provenance
     save(output/'update.json',meta)
+    verify_update_channel(output,plan['versionName'])
     assets=[p for p in sorted(output.iterdir()) if p.name!='SHA256SUMS.txt']
     (output/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in assets),encoding='utf-8')
     plan['output']=str(output);plan['verification']=record;save(plan_file,plan)
@@ -303,8 +305,9 @@ def publish(work,plan_file):
         digest,name=line.split(maxsplit=1)
         if Path(name).name!=name or hashlib.sha256((output/name).read_bytes()).hexdigest()!=digest: raise ValueError('Prepared artifact changed')
         checks[name]=digest
-    required={'AutoProxy.apk','AutoProxy-'+plan['versionName']+'-source.zip','update.json','LICENSE','INSTALL.txt','CHANGELOG.txt'}
+    required={'AutoProxy.apk','AutoProxy-'+plan['versionName']+'-personal.apk','AutoProxy-'+plan['versionName']+'-source.zip','update.json','LICENSE','INSTALL.txt','CHANGELOG.txt'}
     if set(checks)!=required or {p.name for p in files}!=required|{'SHA256SUMS.txt'}: raise ValueError('Incomplete release files or corresponding source')
+    metadata=verify_update_channel(output,plan['versionName'])
     v=plan['versionName'];core=plan['verification']['upstream']['version']
     body=f'**[⬇ Скачать AutoProxy для Android (APK)](https://github.com/{REPO}/releases/download/v{v}/AutoProxy.apk)**\n\nБесплатный прокси для Telegram. Android 8.0+, ARM64.\n\nУстановите APK поверх прежней версии → «Подключить» → «Добавить прокси в Telegram». Настройки сохраняются.\n\nОбновлено сетевое ядро до {core}.\n\n<details>\n<summary>Исходники и сведения о проверках</summary>\n\n[Соответствующий исходный код и GPL](https://github.com/{REPO}/releases/download/v{v}/AutoProxy-{v}-source.zip). Для установки архив не требуется.\n\nАвтоматическая сборка прошла {plan["verification"]["tests"]} JVM-тестов, lint и проверку подписи. На реальном телефоне этот выпуск не испытан. Соединение зависит от сети; Android может задерживать фоновые окна.\n\nЯдро: https://github.com/{UPSTREAM}/releases/tag/v{core}\n\n</details>\n\n<!-- AutoProxy automatic run {os.environ.get("GITHUB_RUN_ID","local")} -->'
     if plan.get('app_patch'):
@@ -331,7 +334,8 @@ def publish(work,plan_file):
     for attempt in range(4):
         try:
             public=json.loads(download('https://github.com/'+REPO+'/releases/latest/download/update.json',65536))
-            if public['versionName']!=v: raise ValueError('Public feed version mismatch')
+            if public!=metadata: raise ValueError('Public feed does not match verified update metadata')
+            download(public['downloadUrl'],expected=public['sha256'])
             download(url,expected=public['sha256'])
             error=None;break
         except (urllib.error.URLError,TimeoutError,ValueError) as caught:

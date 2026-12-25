@@ -34,6 +34,8 @@ class GitHubFixture:
         raise AssertionError('Unexpected fixture request '+method+' '+path)
 
 class PublishGateTest(unittest.TestCase):
+    def metadata(self):
+        return {'versionName':'0.2.5','sha256':hashlib.sha256(b'fixture apk').hexdigest(),'downloadUrl':'https://github.com/vldik-hue/AutoProxy/releases/download/v0.2.5/AutoProxy-0.2.5-personal.apk'}
     def setUp(self):
         # Fixture publications must never write fake releases to the Actions summary.
         boundary=patch.object(release,'summary',lambda text:None)
@@ -42,17 +44,35 @@ class PublishGateTest(unittest.TestCase):
         output=root/'output';output.mkdir()
         data={'AutoProxy.apk':b'fixture apk'}
         if complete:
-            data.update({'AutoProxy-0.2.5-source.zip':b'fixture corresponding source','update.json':b'{}','LICENSE':b'GPL','INSTALL.txt':b'Install','CHANGELOG.txt':b'Changes'})
+            data.update({'AutoProxy-0.2.5-personal.apk':b'fixture apk','AutoProxy-0.2.5-source.zip':b'fixture corresponding source','update.json':json.dumps(self.metadata()).encode(),'LICENSE':b'GPL','INSTALL.txt':b'Install','CHANGELOG.txt':b'Changes'})
         for name,content in data.items(): (output/name).write_bytes(content)
         (output/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(content).hexdigest()+'  '+name+'\n' for name,content in data.items()))
         plan={'publish':True,'base_release':{'id':1},'output':str(output),'versionName':'0.2.5','verification':{'upstream':{'version':'1.11.11'},'tests':58}}
         path=root/'plan.json';path.write_text(json.dumps(plan));return path
     def public_download(self,url,limit=None,expected=None):
-        if url.endswith('update.json'): return json.dumps({'versionName':'0.2.5','sha256':hashlib.sha256(b'fixture apk').hexdigest()}).encode()
-        if url.endswith('AutoProxy.apk'):
+        if url.endswith('update.json'): return json.dumps(self.metadata()).encode()
+        if url.endswith(('AutoProxy.apk','AutoProxy-0.2.5-personal.apk')):
             if expected!=hashlib.sha256(b'fixture apk').hexdigest(): raise ValueError('wrong expected digest')
             return b'fixture apk'
         raise AssertionError('Unexpected download')
+
+    def rewrite_checksums(self,output):
+        (output/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in output.iterdir() if p.name!='SHA256SUMS.txt'))
+
+    def test_incompatible_metadata_blocks_publication_even_with_valid_checksums(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);plan=self.fixture(root);output=root/'output';metadata=self.metadata()
+            metadata['downloadUrl']='https://github.com/vldik-hue/AutoProxy/releases/download/v0.2.5/AutoProxy.apk'
+            (output/'update.json').write_text(json.dumps(metadata));self.rewrite_checksums(output);github=GitHubFixture()
+            with patch.object(release,'api',github),self.assertRaisesRegex(ValueError,'incompatible'):release.publish(root,plan)
+            self.assertFalse(github.created);self.assertEqual(1,github.latest)
+
+    def test_different_legacy_apk_blocks_publication_even_with_valid_checksums(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);plan=self.fixture(root);output=root/'output'
+            (output/'AutoProxy-0.2.5-personal.apk').write_bytes(b'different APK');self.rewrite_checksums(output);github=GitHubFixture()
+            with patch.object(release,'api',github),self.assertRaisesRegex(ValueError,'same APK'):release.publish(root,plan)
+            self.assertFalse(github.created);self.assertEqual(1,github.latest)
 
     def test_missing_corresponding_source_blocks_publication(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -84,6 +104,6 @@ class PublishGateTest(unittest.TestCase):
             root=Path(temporary);plan=self.fixture(root);github=GitHubFixture()
             with patch.object(release,'api',github),patch.object(release,'download',self.public_download): release.publish(root,plan)
             self.assertEqual(2,github.latest);self.assertFalse(github.releases[2]['draft'])
-            self.assertEqual(7,len(github.releases[2]['assets']));self.assertFalse(github.releases[1]['draft'])
+            self.assertEqual(8,len(github.releases[2]['assets']));self.assertFalse(github.releases[1]['draft'])
 
 if __name__=='__main__': unittest.main()
