@@ -102,7 +102,7 @@ def extract_current(release,manifest,work):
     if not (work/'LICENSE').is_file(): raise ValueError('Source license missing')
     return json.loads((work/'docs/native-provenance.json').read_text(encoding='utf-8'))
 
-def check(work,plan_file,verify=False):
+def check(work,plan_file,verify=False,app_patch=False):
     current=api('GET','/repos/'+REPO+'/releases/latest')
     upstream=api('GET','/repos/'+UPSTREAM+'/releases/latest')
     if current['draft'] or current['prerelease'] or upstream['draft'] or upstream['prerelease']: raise ValueError('Published releases required')
@@ -114,11 +114,13 @@ def check(work,plan_file,verify=False):
     if not current_core:
         current_core=extract_current(current,manifest,work);extracted=True
     if current_core['upstream']!=UPSTREAM: raise ValueError('Unexpected core project')
-    upgrade=core_version>version(current_core['version'])
-    build=upgrade or verify
+    if app_patch and manifest['versionName']!='0.2.5':
+        raise ValueError('UI patch requires exact base 0.2.5; latest was not changed')
+    upgrade=not app_patch and core_version>version(current_core['version'])
+    build=upgrade or verify or app_patch
     if build and not extracted: extract_current(current,manifest,work)
-    name,code=next_release(manifest['versionName'],manifest['versionCode']) if upgrade else (manifest['versionName'],manifest['versionCode'])
-    plan={'base_release':current,'manifest':manifest,'upstream_release':upstream,'current_core':current_core,'upgrade':upgrade,'build':build,'publish':upgrade and not verify,'versionName':name,'versionCode':code}
+    name,code=next_release(manifest['versionName'],manifest['versionCode']) if upgrade or app_patch else (manifest['versionName'],manifest['versionCode'])
+    plan={'base_release':current,'manifest':manifest,'upstream_release':upstream,'current_core':current_core,'upgrade':upgrade,'build':build,'publish':(upgrade or app_patch) and not verify,'app_patch':app_patch,'versionName':name,'versionCode':code}
     save(plan_file,plan)
     record_check(plan)
     if os.environ.get('GITHUB_OUTPUT'):
@@ -241,6 +243,12 @@ def stage(work,plan_file):
         readme=work/'README.md';text=readme.read_text(encoding='utf-8')
         text=re.sub(r'\A# AutoProxy[^\n]*','# AutoProxy '+plan['versionName'],text,count=1)
         readme.write_text(text,encoding='utf-8')
+    if plan.get('app_patch'):
+        patch=CONTROL/'patches/app-0.2.6.patch'
+        for extra in (['--dry-run'],[]):
+            subprocess.run(['patch','-p1','--batch','--forward',*extra,'-i',str(patch)],cwd=work,check=True)
+        build_text=(work/'app/build.gradle.kts').read_text(encoding='utf-8')
+        if f'versionName = "{plan["versionName"]}"' not in build_text: raise ValueError('UI patch version mismatch')
     validate_elf(core_path.read_bytes())
     # Copy only reviewed automation helpers, never any deployment credentials.
     for name in ['prepare_release.py','support_config.py','SignSupport.java','VerifySupport.java','release_policy.py','auto_release.py']:
@@ -299,6 +307,8 @@ def publish(work,plan_file):
     if set(checks)!=required or {p.name for p in files}!=required|{'SHA256SUMS.txt'}: raise ValueError('Incomplete release files or corresponding source')
     v=plan['versionName'];core=plan['verification']['upstream']['version']
     body=f'**[⬇ Скачать AutoProxy для Android (APK)](https://github.com/{REPO}/releases/download/v{v}/AutoProxy.apk)**\n\nБесплатный прокси для Telegram. Android 8.0+, ARM64.\n\nУстановите APK поверх прежней версии → «Подключить» → «Добавить прокси в Telegram». Настройки сохраняются.\n\nОбновлено сетевое ядро до {core}.\n\n<details>\n<summary>Исходники и сведения о проверках</summary>\n\n[Соответствующий исходный код и GPL](https://github.com/{REPO}/releases/download/v{v}/AutoProxy-{v}-source.zip). Для установки архив не требуется.\n\nАвтоматическая сборка прошла {plan["verification"]["tests"]} JVM-тестов, lint и проверку подписи. На реальном телефоне этот выпуск не испытан. Соединение зависит от сети; Android может задерживать фоновые окна.\n\nЯдро: https://github.com/{UPSTREAM}/releases/tag/v{core}\n\n</details>\n\n<!-- AutoProxy automatic run {os.environ.get("GITHUB_RUN_ID","local")} -->'
+    if plan.get('app_patch'):
+        body=body.replace(f'Обновлено сетевое ядро до {core}.','Новый интерфейс: экономичный режим на 30 минут без расписания, постоянный режим, диагностика и поддержка. Сетевое ядро '+core+' не изменено.').replace('Android может задерживать фоновые окна.','Android может задерживать выключение таймера в глубоком сне.')
     release=None
     try:
         release=api('POST','/repos/'+REPO+'/releases',{'tag_name':'v'+v,'name':'AutoProxy '+v,'body':body,'draft':True,'prerelease':False})
@@ -335,8 +345,9 @@ if __name__=='__main__':
     parser.add_argument('mode',choices=['check','stage','build','package','publish'])
     parser.add_argument('--work',type=Path,required=True);parser.add_argument('--plan',type=Path,required=True)
     parser.add_argument('--verify-build',action='store_true')
+    parser.add_argument('--app-patch',action='store_true')
     args=parser.parse_args()
-    if args.mode=='check': check(args.work.resolve(),args.plan,args.verify_build)
+    if args.mode=='check': check(args.work.resolve(),args.plan,args.verify_build,args.app_patch)
     elif args.mode=='stage': stage(args.work.resolve(),args.plan)
     elif args.mode=='build': build_project(args.work.resolve(),args.plan)
     elif args.mode=='package': package(args.work.resolve(),args.plan)

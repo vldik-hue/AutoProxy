@@ -2,7 +2,7 @@
 
 **[⬇ Скачать AutoProxy для Android (APK)](https://github.com/vldik-hue/AutoProxy/releases/latest/download/AutoProxy.apk)**
 
-Бесплатный прокси для Telegram: постоянное подключение или экономичный режим с ночной паузой. Android 8.0 и новее, ARM64.
+Бесплатный прокси для Telegram: постоянное подключение или экономичный режим на 30 минут (начиная с 0.2.6). Android 8.0 и новее, ARM64.
 
 **Как запустить:** установите APK → откройте AutoProxy → «Постоянный» → «Подключить» → «Добавить прокси в Telegram».
 

@@ -1,0 +1,700 @@
+diff --git a/README.md b/README.md
+index 6c1e196..7b04868 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+-# AutoProxy 0.2.5
++# AutoProxy 0.2.6
+ 
+-Android-приложение для Telegram: `127.0.0.1:20843`, русский интерфейс, два режима, ночная пауза и плитка шторки. Без root и системного VPN, бюджет сервисов — 0 рублей. Android 8.0+, ARM64, включая Samsung Galaxy S24 FE.
++Android-приложение для Telegram: `127.0.0.1:20843`, русский интерфейс, два режима (30 минут или постоянно) и плитка шторки. Без root и системного VPN, бюджет сервисов — 0 рублей. Android 8.0+, ARM64, включая Samsung Galaxy S24 FE.
+ 
+ **14.12.2026 пользователь подтвердил запуск и работу AutoProxy 0.2.0 на телефоне: «Вроде все позиции работают».** Подробная длительная проверка расписания и расхода батареи пока не выполнена. В 0.2.4 сохранено то же Go-ядро Regstar2 TgWsProxy 1.11.10; добавлены проверяемая загрузка обновлений, установка через Android и инструкция первого запуска. Пользователь подтвердил обновление и открытие Сбера в 0.2.3. В 0.2.4 упрощены режимы и порядок кнопок; эта сборка на телефоне ещё не проверена.
+ 
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 49b041d..3fc9c1f 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -7,8 +7,8 @@ android {
+         applicationId = "io.github.vldik.autoproxy"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = providers.gradleProperty("versionCode").orElse("8").get().toInt()
+-        versionName = "0.2.5"
++        versionCode = providers.gradleProperty("versionCode").orElse("9").get().toInt()
++        versionName = "0.2.6"
+         ndk { abiFilters.add("arm64-v8a") }
+     }
+     signingConfigs {
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 020be6b..898d181 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -16,7 +16,7 @@
+         <service android:name=".ProxyService" android:exported="false" android:foregroundServiceType="specialUse">
+             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started local Telegram proxy; encrypted MTProto relay on loopback, no VPN, no cross-device messaging" />
+         </service>
+-        <service android:name=".SyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
++        <receiver android:name=".EconomyExpiryReceiver" android:exported="false" />
+         <service android:name=".ProxyTile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" android:exported="true" android:label="AutoProxy" android:icon="@drawable/ic_proxy">
+             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+             <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true" />
+diff --git a/app/src/main/java/io/github/vldik/autoproxy/MainActivity.kt b/app/src/main/java/io/github/vldik/autoproxy/MainActivity.kt
+index bd2f8d7..f0b06ba 100644
+--- a/app/src/main/java/io/github/vldik/autoproxy/MainActivity.kt
++++ b/app/src/main/java/io/github/vldik/autoproxy/MainActivity.kt
+@@ -5,7 +5,6 @@ import android.app.*
+ import android.content.*
+ import android.graphics.Color
+ import android.graphics.Typeface
+-import android.graphics.Rect
+ import android.graphics.drawable.GradientDrawable
+ import android.net.Uri
+ import android.os.*
+@@ -21,140 +20,124 @@ class MainActivity: Activity() {
+     private lateinit var detail: TextView
+     private lateinit var route: TextView
+     private lateinit var timing: TextView
++    private lateinit var timer: TextView
++    private lateinit var progress: ProgressBar
+     private lateinit var connect: Button
++    private lateinit var economy: Button
++    private lateinit var always: Button
+     private lateinit var updateState: TextView
+     private lateinit var updateButton: Button
+     private lateinit var downloadUpdate: Button
+     private lateinit var cancelDownload: Button
+-    private lateinit var modeExplanation: TextView
+-    private lateinit var temporaryConnect: Button
+     private lateinit var installed: InstalledRelease
+     private lateinit var supportButton: Button
+-    private lateinit var supportReminder: LinearLayout
+-    private var reminderShowing=false
+-    private var reminderRecorded=false
+-    private var reminderDismissed=false
+     private val handler=Handler(Looper.getMainLooper())
+-    private val ticker=object: Runnable { override fun run() { refresh(); handler.postDelayed(this,1500) } }
+-    private val ink=Color.rgb(230,237,246)
+-    private val muted=Color.rgb(158,176,198)
+-    private val mint=Color.rgb(112,225,194)
++    private val ticker=object: Runnable { override fun run() { refresh(); handler.postDelayed(this,1000) } }
++    private val ink=Color.rgb(241,246,255)
++    private val muted=Color.rgb(173,190,218)
++    private val mint=Color.rgb(69,238,193)
++    private val blue=Color.rgb(63,125,255)
++    private val navy=Color.rgb(13,22,43)
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState); prefs=Prefs(this); installed=InstalledRelease.read(this)
++        LegacySchedule.cancel(this)
+         UpdateInstaller.cleanup(this)
+         SupportStore.init(this)
+         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)
+-        val scroll=ScrollView(this).apply { setBackgroundColor(Color.rgb(16,24,36)); isFillViewport=true }
+-        root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(22),dp(24),dp(22),dp(30)) }
++        val scroll=ScrollView(this).apply { setBackgroundColor(navy); isFillViewport=true }
++        root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(20),dp(20),dp(28)) }
+         scroll.addView(root); setContentView(scroll)
+         if(Build.VERSION.SDK_INT>=35) scroll.setOnApplyWindowInsetsListener { view,insets -> val bars=insets.getInsets(WindowInsets.Type.systemBars()); view.setPadding(0,bars.top,0,bars.bottom); insets }
+-        text("AUTOPROXY",14,mint,true)
+-        text("Доступ к Telegram",30,ink,true).setPadding(0,dp(10),0,dp(4))
+-        text("Локальный прокси · без VPN",14,muted)
+-        if(!prefs.raw.getBoolean("welcomeRead",false)) {
+-            val welcome=card()
+-            label(welcome,"ПЕРВОЕ ПОДКЛЮЧЕНИЕ",12,mint,true)
+-            label(welcome,"1. Выберите режим и нажмите «Подключить».\n2. Нажмите «Добавить прокси в Telegram» и подтвердите подключение.\n3. Проверьте сообщения в каждом своём аккаунте.",14,ink)
+-            button(welcome,"Понятно") { prefs.raw.edit().putBoolean("welcomeRead",true).apply(); welcome.visibility=View.GONE }
++        label(root,"AutoProxy",32,ink,true)
++        label(root,"Telegram без VPN",15,muted)
++        val status=card(true)
++        state=label(status,"Отключено",25,ink,true)
++        detail=label(status,"",14,muted)
++        timer=label(status,"",30,mint,true)
++        progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
++            max=1800; progressTintList=android.content.res.ColorStateList.valueOf(mint)
++            progressBackgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(57,78,111))
++            status.addView(this,LinearLayout.LayoutParams(-1,dp(9)).apply { topMargin=dp(5); bottomMargin=dp(10) })
+         }
+-        val statusCard=card()
+-        state=label(statusCard,"Отключено",24,ink,true)
+-        detail=label(statusCard,"",14,muted)
+-        connect=button(statusCard,"Подключить") {
++        label(status,"Режим работы",14,ink,true)
++        val modes=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; status.addView(this) }
++        economy=button(modes,"Экономичный\n30 минут",true) { choose(Mode.ECONOMY) }
++        always=button(modes,"Постоянный\nБез таймера",true) { choose(Mode.ALWAYS) }
++        connect=button(status,"Подключить") {
+             if(ProxyRuntime.transport!=null || prefs.enabled) ProxyService.disconnect(this) else ProxyService.connect(this)
+             refresh()
+         }
+-        supportReminder=card().apply { visibility=View.GONE }
+-        label(supportReminder,"AutoProxy помогает?",18,mint,true)
+-        label(supportReminder,"Можно поддержать автора любой удобной суммой. Приложение остаётся бесплатным.",14,ink)
+-        button(supportReminder,"Поддержать") { dismissReminder(false); SupportUi(this).open() }
+-        button(supportReminder,"Позже") { dismissReminder(false) }
+-        button(supportReminder,"Больше не показывать") { dismissReminder(true) }
+-        label(root,"РЕЖИМ РАБОТЫ",12,muted,true).setPadding(0,dp(20),0,dp(6))
+-        val modes=RadioGroup(this).apply { orientation=RadioGroup.VERTICAL }
+-        for(mode in Mode.entries) {
+-            modes.addView(RadioButton(this).apply { id=100+mode.ordinal; text=mode.title; textSize=16f; setTextColor(ink); buttonTintList=android.content.res.ColorStateList.valueOf(mint); isChecked=prefs.mode==mode; setPadding(0,dp(2),0,dp(2)) })
+-        }
+-        root.addView(modes)
+-        modeExplanation=label(root,"",14,muted)
+-        modes.setOnCheckedChangeListener { _,id ->
+-            val mode=Mode.entries.getOrNull(id-100) ?: return@setOnCheckedChangeListener
+-            val wasEnabled=prefs.enabled
+-            ProxyService.disconnect(this); prefs.mode=mode
+-            if(wasEnabled) { if(prefs.mode==Mode.ECONOMY) { prefs.enabled=true; Scheduler.schedule(this) } else ProxyService.connect(this) }
+-            refresh()
+-        }
+-        val info=card()
+-        label(info,"МАРШРУТ",12,muted,true)
+-        route=label(info,"—",16,ink)
+-        timing=label(info,"",14,muted)
+-        temporaryConnect=button(root,"Подключить сейчас на ${prefs.schedule.duration} мин") {
+-            if(prefs.mode!=Mode.ECONOMY) Toast.makeText(this,"Временное подключение доступно в экономичном режиме",Toast.LENGTH_SHORT).show()
+-            else { ProxyService.connect(this); refresh() }
+-        }
+         button(root,"Добавить прокси в Telegram") {
+             try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(prefs.config.tgLink()))) }
+             catch (_: ActivityNotFoundException) { Toast.makeText(this,"Telegram не найден. Адрес 127.0.0.1, порт ${Prefs.PORT}",Toast.LENGTH_LONG).show() }
+-        }
+-        button(root,"Настройки расписания") { settings() }
+-        button(root,"Как пользоваться") { help() }
+-        supportButton=button(root,"Поддержать проект AutoProxy") { SupportUi(this).open() }
++        }.background=rounded(blue)
++        val info=card()
++        label(info,"Диагностика соединения",18,ink,true)
++        route=label(info,"—",15,ink)
++        timing=label(info,"",13,muted)
++        button(info,"Подробнее") { diagnostics() }
+         val updates=card()
+-        label(updates,"ОБНОВЛЕНИЯ · ${installed.name}",12,muted,true)
++        label(updates,"Обновления · ${installed.name}",17,ink,true).apply {
++            setOnClickListener { runCatching { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/vldik-hue/AutoProxy/releases/latest"))) } }
++        }
+         updateState=label(updates,"",14,muted)
+         updateButton=button(updates,"Проверить обновления") { UpdateChecker.check(this); refresh() }
+-        downloadUpdate=button(updates,"Скачать новую версию") {
++        downloadUpdate=button(updates,"Скачать обновление") {
+             val update=UpdateChecker.available(this)
+             if(update!=null) {
+                 if(UpdateInstaller.isReady(update)) UpdateInstaller.install(this,update)
+                 else AlertDialog.Builder(this).setTitle("AutoProxy ${update.versionName}")
+-                    .setMessage("Скачать обновление с GitHub? Файл будет проверен, затем появится кнопка установки. Во время загрузки оставьте AutoProxy открытым. Настройки сохранятся при установке поверх приложения.")
++                    .setMessage("Скачать и проверить обновление? Для установки оставьте AutoProxy открытым. Настройки сохранятся.")
+                     .setNegativeButton("Отмена",null).setPositiveButton("Скачать") { _,_ -> UpdateInstaller.download(this,update); refresh() }.show()
+             }
+         }
+         cancelDownload=button(updates,"Отменить загрузку") { UpdateInstaller.cancel(); refresh() }
+-        text("Android может задерживать автоматические окна. Доставка сообщений в обоих аккаунтах зависит от фоновой работы Telegram.",13,muted).setPadding(0,dp(16),0,0)
+-        button(root,"Диагностика соединения") {
+-            val engine=ProxyRuntime.transport
+-            val version=packageManager.getPackageInfo(packageName,0).versionName
+-            val report="AutoProxy $version · Android API ${Build.VERSION.SDK_INT}\nСеть: ${ProxyRuntime.networkKey(this)}\nСтатус: ${ProxyRuntime.status}\n\n${engine?.trace?.snapshot() ?: "Прокси выключен. Подключите его и повторите проверку."}"
+-            val content=TextView(this).apply { text=report; textSize=12f; setTextColor(ink); setPadding(dp(18),dp(12),dp(18),dp(12)); setTextIsSelectable(true) }
+-            val view=ScrollView(this).apply { addView(content) }
+-            AlertDialog.Builder(this).setTitle("Диагностика соединения").setView(view).setPositiveButton("Закрыть",null)
+-                .setNeutralButton("Скопировать") { _,_ ->
+-                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AutoProxy",report))
+-                    Toast.makeText(this,"Диагностика скопирована",Toast.LENGTH_SHORT).show()
+-                }.show()
++        supportButton=Button(this).apply {
++            text="♥\nПоддержать\nпроект\nAutoProxy"; isAllCaps=false; textSize=16f; setTextColor(Color.WHITE)
++            setTypeface(null,Typeface.BOLD); setPadding(dp(8),dp(8),dp(8),dp(8))
++            background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(Color.rgb(191,57,124),Color.rgb(114,66,220))).apply { cornerRadius=dp(24).toFloat() }
++            root.addView(this,LinearLayout.LayoutParams(dp(140),dp(140)).apply { gravity=Gravity.CENTER_HORIZONTAL; topMargin=dp(22) })
++            setOnClickListener { SupportUi(this@MainActivity).open() }
+         }
+-        button(root,"Лицензии и сведения") {
+-            val license=assets.open("licenses/Relaygram-MIT.txt").bufferedReader().use { it.readText() }
+-            val gpl=assets.open("licenses/GPL-3.0.txt").bufferedReader().use { it.readText() }
+-            val apache=assets.open("licenses/Apache-2.0.txt").bufferedReader().use { it.readText() }+"\n\n"+assets.open("licenses/AndroidX-NOTICE.txt").bufferedReader().use { it.readText() }+"\n\n"+assets.open("licenses/ZXing-NOTICE.txt").bufferedReader().use { it.readText() }
+-            AlertDialog.Builder(this).setTitle("AutoProxy ${installed.name}").setMessage("127.0.0.1:${Prefs.PORT}\nСетевое ядро: Regstar2 TgWsProxy 1.11.11 (GPL-3.0). CF WS/80 передаёт зашифрованный MTProto без внешнего TLS. Без аналитики и доступа к аккаунтам.\n\n$gpl\n\n$license\n\nKotlin stdlib / JetBrains annotations: Copyright JetBrains s.r.o. and Kotlin contributors, Apache License 2.0.\n\n$apache").setPositiveButton("Закрыть",null).show()
+-        }
+-        Scheduler.ensure(this)
++        label(root,"Как пользоваться",15,ink,true).setPadding(0,dp(22),0,dp(5))
++        label(root,"Выберите режим → Подключить → Добавить прокси в Telegram (один раз). Экономичный режим выключится через 30 минут. Постоянный работает до отключения.",13,muted)
++        refresh()
++    }
++    private fun choose(mode:Mode) {
++        if(prefs.mode==mode) return
++        val active=ProxyRuntime.transport!=null || prefs.enabled
++        prefs.mode=mode
++        if(active) ProxyService.connect(this)
++        refresh()
+     }
+-    override fun onResume() { super.onResume(); handler.post(ticker) }
++    override fun onResume() { super.onResume(); handler.removeCallbacks(ticker); handler.post(ticker) }
+     override fun onPause() { handler.removeCallbacks(ticker); super.onPause() }
+     private fun refresh() {
++        EconomyTimer.expire(this)
+         val engine=ProxyRuntime.transport
+         engine?.refresh()
+-        state.text=when { engine!=null && ProxyRuntime.telegramChecked -> "● Telegram ответил"; engine?.dataReceived==true -> "● Есть обмен трафиком"; engine?.routesExhausted==true -> "● Нет рабочего маршрута"; engine!=null -> "◷ Локальный прокси запущен"; prefs.enabled && prefs.mode==Mode.ECONOMY -> "◷ Ожидание окна"; else -> "○ Отключено" }
+-        state.setTextColor(if(engine!=null && (ProxyRuntime.telegramChecked || engine.dataReceived)) mint else ink)
+-        detail.text=if(engine!=null || ProxyRuntime.status!="Отключено") ProxyRuntime.status else if(prefs.enabled && prefs.mode==Mode.ECONOMY) "Экономичный режим · между окнами сеть выключена" else ProxyRuntime.status
+-        connect.text=if(engine!=null || prefs.enabled) "Отключить" else if(prefs.mode==Mode.ECONOMY) "Включить экономичный режим" else "Подключить"
+-        route.text=engine?.route ?: "Последний: ${prefs.lastRoute}"
+-        val fmt=SimpleDateFormat("dd.MM HH:mm",Locale.forLanguageTag("ru"))
+-        val next=if(prefs.next>0) getString(R.string.after_time,fmt.format(Date(prefs.next))) else getString(R.string.no_time)
+-        val checked=if(prefs.lastCheck>0) fmt.format(Date(prefs.lastCheck)) else getString(R.string.not_checked)
+-        timing.text=getString(R.string.timing,next,checked,Prefs.PORT)
+-        val s=prefs.schedule
+-        modeExplanation.text=when(prefs.mode) {
+-            Mode.ECONOMY -> "Окна по ${s.duration} мин с интервалом ${s.interval} мин. Расписание и ночная пауза — в настройках."
+-            Mode.ALWAYS -> "Работает до нажатия «Отключить». Восстанавливает подключение, насколько это разрешает Android."
++        val active=engine!=null
++        val connected=active && (ProxyRuntime.telegramChecked || engine?.dataReceived==true)
++        state.text=when { connected -> "● Подключено"; engine?.routesExhausted==true -> "● Нет рабочего маршрута"; active -> "◷ Проверка соединения"; prefs.enabled -> "◷ Запуск"; else -> "○ Отключено" }
++        state.setTextColor(if(connected) mint else ink)
++        detail.text=ProxyRuntime.status
++        connect.text=if(active || prefs.enabled) "Отключить" else "Подключить"
++        connect.background=rounded(if(active || prefs.enabled) Color.rgb(80,48,100) else blue)
++        economy.background=rounded(if(prefs.mode==Mode.ECONOMY) blue else Color.rgb(43,58,87))
++        always.background=rounded(if(prefs.mode==Mode.ALWAYS) blue else Color.rgb(43,58,87))
++        val timed=active && prefs.mode==Mode.ECONOMY && EconomyTimer.deadline>0
++        timer.visibility=if(timed) View.VISIBLE else View.GONE
++        progress.visibility=timer.visibility
++        if(timed) {
++            val seconds=(EconomyTimer.remaining()+999)/1000
++            timer.text=String.format(Locale.ROOT,"%02d:%02d",seconds/60,seconds%60)
++            timer.contentDescription="До отключения: ${timer.text}"
++            progress.progress=seconds.toInt()
+         }
+-        temporaryConnect.text=getString(R.string.connect_temporarily,s.duration)
+-        temporaryConnect.visibility=if(prefs.mode==Mode.ECONOMY) View.VISIBLE else View.GONE
++        val network=when(ProxyRuntime.networkKey(this)) { "wifi" -> "Wi-Fi"; "mobile" -> "Мобильная сеть"; else -> "Другая сеть / нет сети" }
++        route.text="$network · ${engine?.route ?: "Прокси выключен"}"
++        val fmt=SimpleDateFormat("dd.MM HH:mm",Locale.forLanguageTag("ru"))
++        timing.text="Последняя успешная проверка: "+if(prefs.lastCheck>0) fmt.format(Date(prefs.lastCheck)) else "ещё не выполнена"
+         val update=UpdateChecker.available(this)
+         updateState.text=if(update!=null && UpdateInstaller.message.isNotEmpty()) UpdateInstaller.message else UpdateChecker.text(this)
+         updateButton.isEnabled=!UpdateChecker.busy() && !UpdateInstaller.busy()
+@@ -162,59 +145,32 @@ class MainActivity: Activity() {
+         downloadUpdate.isEnabled=!UpdateInstaller.busy()
+         downloadUpdate.text=if(update!=null && UpdateInstaller.isReady(update)) "Установить обновление" else "Скачать обновление"
+         cancelDownload.visibility=if(UpdateInstaller.busy()) View.VISIBLE else View.GONE
+-        val supportEnabled=SupportStore.current(this)?.enabled==true
+-        supportButton.visibility=if(supportEnabled) View.VISIBLE else View.GONE
+-        val connected=engine!=null && (ProxyRuntime.telegramChecked || engine.dataReceived)
++        supportButton.visibility=if(SupportStore.current(this)?.enabled==true) View.VISIBLE else View.GONE
+         if(connected) SupportStore.noteSuccess(this)
+-        if(!reminderDismissed && SupportStore.reminderDue(this,connected)) reminderShowing=true
+-        supportReminder.visibility=if(supportEnabled && connected && reminderShowing && !reminderDismissed) View.VISIBLE else View.GONE
+-        val visible=Rect()
+-        if(!reminderRecorded && supportReminder.visibility==View.VISIBLE && hasWindowFocus() && supportReminder.getGlobalVisibleRect(visible) && visible.height()>=dp(64)) {
+-            SupportStore.recordShown(this); reminderRecorded=true
+-        }
+-    }
+-    private fun dismissReminder(never:Boolean) {
+-        if(!reminderRecorded) { SupportStore.recordShown(this); reminderRecorded=true }
+-        if(never) SupportStore.hideReminders(this)
+-        reminderDismissed=true; reminderShowing=false; supportReminder.visibility=View.GONE
+     }
+-    private fun help() {
+-        val text="ПЕРВОЕ ПОДКЛЮЧЕНИЕ\nВыберите режим → Подключить → Добавить прокси в Telegram. Подтвердите прокси в Telegram и проверьте каждый аккаунт. После установки AutoProxy поверх старой версии повторная настройка обычно не требуется.\n\nРЕЖИМЫ\nЭкономичный: короткие подключения по расписанию; сообщения между окнами могут приходить с задержкой. Ночная пауза действует для автоматических окон. «Подключить сейчас» открывает временное окно даже ночью.\n\nПостоянный: работает до нажатия «Отключить», с автоматическим восстановлением, насколько позволяет Android.\n\nОБНОВЛЕНИЯ\nДневная автоматическая проверка раз в сутки внутри существующего подключения. Можно проверить вручную в любое время. Если канал релизов недоступен, это будет указано. APK скачивается по нажатию; после проверки нажмите «Установить обновление» и подтвердите установку в Android. При закрытии процесса загрузку может потребоваться повторить.\n\nЕСЛИ НЕТ СОЕДИНЕНИЯ\nПроверьте сеть, выбранный прокси Telegram и включённый режим AutoProxy. В «Диагностике соединения» можно скопировать отчёт для обращения к разработчику. Доступность зависит от сети; точные окна и экономия батареи требуют проверки на вашем телефоне."
+-        AlertDialog.Builder(this).setTitle("Как пользоваться AutoProxy").setMessage(text).setPositiveButton("Понятно",null).show()
+-    }
+-    private fun settings() {
+-        val s=prefs.schedule
+-        val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(24),dp(8),dp(24),0) }
+-        fun input(caption: String,value: String,type: Int): EditText { label(box,caption,14,muted); return EditText(this).apply { setText(value); inputType=type; setTextColor(ink); box.addView(this) } }
+-        val interval=input("Интервал, минут (15–1440)","${s.interval}",2)
+-        val duration=input("Длительность, минут (1–5)","${s.duration}",2)
+-        val night=Switch(this).apply { text="Ночная пауза"; isChecked=s.night; box.addView(this) }
+-        fun time(m:Int)="%02d:%02d".format(m/60,m%60)
+-        val start=input("Начало паузы, ЧЧ:ММ",time(s.start),1)
+-        val end=input("Конец паузы, ЧЧ:ММ",time(s.end),1)
+-        val dialog=AlertDialog.Builder(this).setTitle("Расписание").setView(box).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create()
+-        dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+-            fun parse(t:String):Int { require(t.matches(Regex("\\d{2}:\\d{2}"))); val p=t.split(':').map { it.toInt() }; require(p[0] in 0..23 && p[1] in 0..59); return p[0]*60+p[1] }
+-            try {
+-                val i=interval.text.toString().toInt(); val d=duration.text.toString().toInt(); require(i in 15..1440 && d in 1..5)
+-                val a=parse(start.text.toString()); val b=parse(end.text.toString()); require(!night.isChecked || a!=b)
+-                prefs.schedule=Schedule(i,d,night.isChecked,a,b)
+-                if(prefs.mode==Mode.ECONOMY && prefs.enabled) { stopService(Intent(this,ProxyService::class.java)); ProxyRuntime.stop(); Scheduler.schedule(this) }
+-                dialog.dismiss(); refresh()
+-            } catch (_: Exception) { Toast.makeText(this,"Проверьте числа и время ЧЧ:ММ; начало и конец паузы должны различаться",Toast.LENGTH_LONG).show() }
+-        } }; dialog.show()
++    private fun diagnostics() {
++        val engine=ProxyRuntime.transport
++        val report="AutoProxy ${installed.name} · Android API ${Build.VERSION.SDK_INT}\nСеть: ${ProxyRuntime.networkKey(this)}\nСтатус: ${ProxyRuntime.status}\n\n${engine?.trace?.snapshot() ?: "Прокси выключен."}"
++        val content=TextView(this).apply { text=report; textSize=13f; setTextColor(ink); setPadding(dp(18),dp(12),dp(18),dp(12)); setTextIsSelectable(true) }
++        AlertDialog.Builder(this).setTitle("Диагностика соединения").setView(ScrollView(this).apply { addView(content) }).setPositiveButton("Закрыть",null)
++            .setNeutralButton("Скопировать") { _,_ ->
++                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AutoProxy",report))
++                Toast.makeText(this,"Диагностика скопирована",Toast.LENGTH_SHORT).show()
++            }.show()
+     }
+     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
++    private fun rounded(color:Int)=GradientDrawable().apply { setColor(color); cornerRadius=dp(16).toFloat() }
+     private fun label(parent:LinearLayout,value:String,size:Int,color:Int,bold:Boolean=false):TextView = TextView(this).apply {
+         text=value; textSize=size.toFloat(); setTextColor(color); if(bold) setTypeface(null,Typeface.BOLD); setPadding(0,dp(5),0,dp(5)); parent.addView(this)
+     }
+-    private fun text(value:String,size:Int,color:Int,bold:Boolean=false)=label(root,value,size,color,bold)
+-    private fun card():LinearLayout=LinearLayout(this).apply {
+-        orientation=LinearLayout.VERTICAL; setPadding(dp(18),dp(16),dp(18),dp(16)); background=GradientDrawable().apply { setColor(Color.rgb(27,39,55)); cornerRadius=dp(20).toFloat() }
+-        root.addView(this,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(20) })
++    private fun card(hero:Boolean=false):LinearLayout=LinearLayout(this).apply {
++        orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(15),dp(16),dp(15))
++        background=if(hero) GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(Color.rgb(30,57,105),Color.rgb(24,36,64))).apply { cornerRadius=dp(24).toFloat() } else rounded(Color.rgb(27,39,65))
++        root.addView(this,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(14) })
+     }
+-    private fun button(parent:LinearLayout,title:String,action:()->Unit)=Button(this).apply {
+-        text=title; isAllCaps=false; textSize=15f; setTextColor(ink); backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(43,65,83))
+-        parent.addView(this,LinearLayout.LayoutParams(-1,dp(54)).apply { topMargin=dp(8) }); setOnClickListener { action() }
++    private fun button(parent:LinearLayout,title:String,half:Boolean=false,action:()->Unit)=Button(this).apply {
++        text=title; isAllCaps=false; textSize=15f; setTextColor(ink); background=rounded(Color.rgb(43,58,87)); setPadding(dp(8),dp(8),dp(8),dp(8))
++        parent.addView(this,LinearLayout.LayoutParams(if(half) 0 else -1,dp(if(half) 66 else 54),if(half) 1f else 0f).apply { topMargin=dp(8); if(half) marginEnd=dp(4) })
++        setOnClickListener { action() }
+     }
+ }
+diff --git a/app/src/main/java/io/github/vldik/autoproxy/Policy.kt b/app/src/main/java/io/github/vldik/autoproxy/Policy.kt
+index f821256..cbd6fac 100644
+--- a/app/src/main/java/io/github/vldik/autoproxy/Policy.kt
++++ b/app/src/main/java/io/github/vldik/autoproxy/Policy.kt
+@@ -4,6 +4,12 @@ import java.time.ZonedDateTime
+ 
+ enum class Mode(val title: String) { ECONOMY("Экономичный"), ALWAYS("Постоянный") }
+ 
++object SessionPolicy {
++    const val DURATION=30*60_000L
++    fun deadline(start:Long)=start+DURATION
++    fun remaining(deadline:Long,now:Long)=(deadline-now).coerceIn(0L,DURATION)
++}
++
+ data class Schedule(val interval: Int = 30, val duration: Int = 2, val night: Boolean = true, val start: Int = 0, val end: Int = 420) {
+     fun paused(now: ZonedDateTime): Boolean {
+         if (!night || start == end) return false
+diff --git a/app/src/main/java/io/github/vldik/autoproxy/Prefs.kt b/app/src/main/java/io/github/vldik/autoproxy/Prefs.kt
+index 9432277..3b618fa 100644
+--- a/app/src/main/java/io/github/vldik/autoproxy/Prefs.kt
++++ b/app/src/main/java/io/github/vldik/autoproxy/Prefs.kt
+@@ -12,6 +12,11 @@ interface TransportStore {
+ class Prefs(context: Context): TransportStore {
+     val raw = context.getSharedPreferences("autoproxy", Context.MODE_PRIVATE)
+     init {
++        if(!raw.getBoolean("oneShotMigrated",false)) {
++            val edit=raw.edit().putBoolean("oneShotMigrated",true)
++            if(raw.getString("mode",null)=="ECONOMY") edit.putBoolean("enabled",false)
++            edit.remove("next").remove("windowStart").apply()
++        }
+         if(raw.getString("mode",null)=="MANUAL") {
+             val restored=ModeSelection.restore("MANUAL",raw.getBoolean("enabled",false))
+             raw.edit().putString("mode",restored.mode.name).putBoolean("enabled",restored.enabled).apply()
+@@ -23,9 +28,6 @@ class Prefs(context: Context): TransportStore {
+     var enabled: Boolean
+         get() = raw.getBoolean("enabled", false)
+         set(value) { raw.edit().putBoolean("enabled", value).apply() }
+-    var schedule: Schedule
+-        get() = Schedule(raw.getInt("interval",30), raw.getInt("duration",2), raw.getBoolean("night",true), raw.getInt("nightStart",0), raw.getInt("nightEnd",420))
+-        set(s) { raw.edit().putInt("interval",s.interval).putInt("duration",s.duration).putBoolean("night",s.night).putInt("nightStart",s.start).putInt("nightEnd",s.end).apply() }
+     val secret: String
+         get() = raw.getString("secret", null) ?: ProxyConfig.randomSecret().also { raw.edit().putString("secret", it).commit() }
+     override val config get() = ProxyConfig(host="127.0.0.1", port=PORT, secretHex=secret, poolSize=0, fallbackCfProxy=false)
+@@ -35,12 +37,6 @@ class Prefs(context: Context): TransportStore {
+     var lastRoute: String
+         get() = raw.getString("lastRoute", "—")!!
+         set(value) { raw.edit().putString("lastRoute",value).apply() }
+-    var next: Long
+-        get() = raw.getLong("next",0)
+-        set(value) { raw.edit().putLong("next",value).apply() }
+-    var windowStart: Long
+-        get() = raw.getLong("windowStart",0)
+-        set(value) { raw.edit().putLong("windowStart",value).apply() }
+     override fun preferred(key: String) = raw.getString("route:$key",null)
+     override fun remember(key: String, route: Route) { raw.edit().putString("route:$key",route.id).apply(); lastRoute=route.title }
+     companion object { const val PORT = 20843 }
+diff --git a/app/src/main/java/io/github/vldik/autoproxy/Runtime.kt b/app/src/main/java/io/github/vldik/autoproxy/Runtime.kt
+index 0873766..b29e4f9 100644
+--- a/app/src/main/java/io/github/vldik/autoproxy/Runtime.kt
++++ b/app/src/main/java/io/github/vldik/autoproxy/Runtime.kt
+@@ -6,7 +6,6 @@ import android.content.*
+ import android.net.*
+ import android.os.*
+ import android.service.quicksettings.*
+-import java.time.ZonedDateTime
+ import kotlin.concurrent.thread
+ 
+ object ProxyRuntime {
+@@ -96,56 +95,38 @@ object Notices {
+     }
+ }
+ 
+-object Scheduler {
+-    const val ID=20843
+-    fun cancel(context: Context) { context.getSystemService(JobScheduler::class.java).cancel(ID); Prefs(context).next=0 }
+-    fun schedule(context: Context) {
+-        val prefs=Prefs(context)
+-        if(!prefs.enabled || prefs.mode!=Mode.ECONOMY) { cancel(context); return }
+-        val now=ZonedDateTime.now()
+-        val anchor=if(prefs.windowStart>System.currentTimeMillis()-prefs.schedule.interval*60_000L)
+-            java.time.Instant.ofEpochMilli(prefs.windowStart).atZone(now.zone) else now
+-        val next=prefs.schedule.next(anchor).toInstant().toEpochMilli()
+-        val job=JobInfo.Builder(ID,ComponentName(context,SyncJob::class.java))
+-            .setMinimumLatency(maxOf(1000,next-System.currentTimeMillis())).setPersisted(true).build()
+-        val result=context.getSystemService(JobScheduler::class.java).schedule(job)
+-        prefs.next=if(result==JobScheduler.RESULT_SUCCESS) next else 0
+-        if(result!=JobScheduler.RESULT_SUCCESS) ProxyRuntime.status="Android не принял расписание · откройте приложение"
+-    }
+-    fun ensure(context: Context) {
+-        val prefs=Prefs(context)
+-        if(prefs.enabled && prefs.mode==Mode.ECONOMY && context.getSystemService(JobScheduler::class.java).getPendingJob(ID)==null) schedule(context)
++// Cancel persisted jobs from the previous release; never schedule another window.
++object LegacySchedule {
++    fun cancel(context:Context) {
++        context.getSystemService(JobScheduler::class.java).cancel(20843)
+     }
+ }
+ 
+-class SyncJob: JobService() {
+-    private val main=Handler(Looper.getMainLooper())
+-    private var session=""
+-    private var params: JobParameters?=null
+-    override fun onStartJob(p: JobParameters): Boolean {
+-        val prefs=Prefs(this)
+-        if(!prefs.enabled || prefs.mode!=Mode.ECONOMY) return false
+-        val window=prefs.schedule.windowMillis(ZonedDateTime.now())
+-        if(window<=0 || ProxyRuntime.owner.startsWith("service")) { main.post { Scheduler.schedule(this) }; return false }
+-        prefs.windowStart=System.currentTimeMillis()
+-        session="job:${System.nanoTime()}"; params=p
+-        if(!ProxyRuntime.start(this,session)) { main.post { Scheduler.schedule(this) }; return false }
+-        getSystemService(NotificationManager::class.java).notify(Notices.ID,Notices.notification(this,"Экономичное окно · до ${prefs.schedule.duration} мин"))
+-        main.postDelayed({
+-            ProxyRuntime.stop(session)
+-            if(!ProxyRuntime.owner.startsWith("service")) getSystemService(NotificationManager::class.java).cancel(Notices.ID)
+-            params=null; jobFinished(p,false); Scheduler.schedule(this)
+-        },window)
+-        return true
++object EconomyTimer {
++    @Volatile var deadline=0L
++        private set
++    fun remaining()=SessionPolicy.remaining(deadline,SystemClock.elapsedRealtime())
++    private fun alarm(context:Context)=PendingIntent.getBroadcast(context,20844,
++        Intent(context,EconomyExpiryReceiver::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
++    @Suppress("ScheduleExactAlarm")
++    fun start(context:Context) {
++        cancel(context)
++        deadline=SessionPolicy.deadline(SystemClock.elapsedRealtime())
++        // No exact-alarm permission: the foreground handler is primary, this is a sleep fallback.
++        context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,deadline,alarm(context))
+     }
+-    override fun onStopJob(p: JobParameters): Boolean {
+-        main.removeCallbacksAndMessages(null); params=null
+-        ProxyRuntime.stop(session)
+-        if(!ProxyRuntime.owner.startsWith("service")) getSystemService(NotificationManager::class.java).cancel(Notices.ID)
+-        val prefs=Prefs(this)
+-        return prefs.enabled && prefs.mode==Mode.ECONOMY
++    fun cancel(context:Context) {
++        context.getSystemService(AlarmManager::class.java).cancel(alarm(context))
++        deadline=0
++    }
++    fun expire(context:Context) {
++        if(deadline>0 && remaining()==0L && Prefs(context).mode==Mode.ECONOMY)
++            ProxyService.disconnect(context)
+     }
+-    override fun onDestroy() { main.removeCallbacksAndMessages(null); ProxyRuntime.stop(session); super.onDestroy() }
++}
++
++class EconomyExpiryReceiver: BroadcastReceiver() {
++    override fun onReceive(context:Context,intent:Intent) { EconomyTimer.expire(context) }
+ }
+ 
+ class ProxyService: Service() {
+@@ -155,29 +136,51 @@ class ProxyService: Service() {
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+         val prefs=Prefs(this)
+         if(intent?.action=="stop") {
+-            prefs.enabled=false; Scheduler.cancel(this); ProxyRuntime.stop(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY
++            disconnect(this); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY
++        }
++        if(!prefs.enabled || (intent==null && prefs.mode!=Mode.ALWAYS)) {
++            if(prefs.mode==Mode.ECONOMY) prefs.enabled=false
++            stopSelf(); return START_NOT_STICKY
+         }
+-        if(!prefs.enabled || (intent==null && prefs.mode!=Mode.ALWAYS)) { stopSelf(); return START_NOT_STICKY }
+-        startForeground(Notices.ID,Notices.notification(this,if(prefs.mode==Mode.ECONOMY) "Временное подключение · затем экономичный режим" else "${prefs.mode.title} режим"))
+-        Scheduler.cancel(this)
++        startForeground(Notices.ID,Notices.notification(this,if(prefs.mode==Mode.ECONOMY) "Экономичный · на 30 минут" else "Постоянный режим"))
++        LegacySchedule.cancel(this)
++        EconomyTimer.cancel(this)
+         main.removeCallbacksAndMessages(null)
+         session="service:${System.nanoTime()}"
+-        if(prefs.mode==Mode.ECONOMY) prefs.windowStart=System.currentTimeMillis()
+-        if(!ProxyRuntime.start(this,session)) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); Scheduler.schedule(this); return START_NOT_STICKY }
+-        if(prefs.mode==Mode.ECONOMY) main.postDelayed({
+-            ProxyRuntime.stop(session); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); Scheduler.schedule(this)
+-        },prefs.schedule.duration*60_000L)
++        if(!ProxyRuntime.start(this,session)) {
++            prefs.enabled=false; stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY
++        }
++        if(prefs.mode==Mode.ECONOMY) {
++            EconomyTimer.start(this)
++            main.postDelayed({ EconomyTimer.expire(this) },SessionPolicy.DURATION)
++        }
+         return if(prefs.mode==Mode.ALWAYS) START_STICKY else START_NOT_STICKY
+     }
+-    override fun onDestroy() { main.removeCallbacksAndMessages(null); ProxyRuntime.stop(session); super.onDestroy() }
++    override fun onDestroy() {
++        main.removeCallbacksAndMessages(null)
++        if(ProxyRuntime.owner==session) {
++            EconomyTimer.cancel(this)
++            val prefs=Prefs(this)
++            if(prefs.mode==Mode.ECONOMY) prefs.enabled=false
++            ProxyRuntime.stop(session)
++        }
++        super.onDestroy()
++    }
+     companion object {
+         fun connect(context: Context) {
+             Prefs(context).enabled=true
+             try { context.startForegroundService(Intent(context,ProxyService::class.java)) }
+-            catch (_: IllegalStateException) { ProxyRuntime.status="Android запретил фоновый запуск · откройте AutoProxy"; Scheduler.schedule(context) }
++            catch (_: IllegalStateException) {
++                Prefs(context).enabled=false
++                ProxyRuntime.status="Android запретил фоновый запуск · откройте AutoProxy"
++            }
+         }
+         fun disconnect(context: Context) {
+-            Prefs(context).enabled=false; Scheduler.cancel(context); context.stopService(Intent(context,ProxyService::class.java)); ProxyRuntime.stop()
++            Prefs(context).enabled=false
++            LegacySchedule.cancel(context)
++            EconomyTimer.cancel(context)
++            context.stopService(Intent(context,ProxyService::class.java))
++            ProxyRuntime.stop()
+             context.getSystemService(NotificationManager::class.java).cancel(Notices.ID)
+         }
+     }
+@@ -186,9 +189,11 @@ class ProxyService: Service() {
+ class RestoreReceiver: BroadcastReceiver() {
+     override fun onReceive(context: Context,intent: Intent) {
+         val prefs=Prefs(context)
+-        if(!prefs.enabled) return
+-        if(prefs.mode==Mode.ECONOMY) Scheduler.schedule(context)
+-        if(prefs.mode==Mode.ALWAYS && intent.action in listOf(Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_MY_PACKAGE_REPLACED)) ProxyService.connect(context)
++        LegacySchedule.cancel(context)
++        if(intent.action in listOf(Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_MY_PACKAGE_REPLACED)) {
++            if(prefs.mode==Mode.ECONOMY) prefs.enabled=false
++            else if(prefs.enabled) ProxyService.connect(context)
++        }
+     }
+ }
+ 
+diff --git a/app/src/main/java/io/github/vldik/autoproxy/UpdateChecker.kt b/app/src/main/java/io/github/vldik/autoproxy/UpdateChecker.kt
+index f25cf97..40a14ef 100644
+--- a/app/src/main/java/io/github/vldik/autoproxy/UpdateChecker.kt
++++ b/app/src/main/java/io/github/vldik/autoproxy/UpdateChecker.kt
+@@ -41,7 +41,7 @@ object UpdateChecker {
+     }
+     fun text(context:Context):String {
+         if(message.isNotEmpty()) return message
+-        return available(context)?.let { "Доступна версия ${it.versionName}" } ?: "Проверка раз в сутки во время дневного подключения"
++        return available(context)?.let { "Доступна версия ${it.versionName}" } ?: "Проверка раз в сутки во время подключения"
+     }
+     fun busy()=active!=null
+     fun onConnect(context:Context) { attached=context.applicationContext as Application; main.removeCallbacks(tick); main.post(tick) }
+@@ -55,19 +55,19 @@ object UpdateChecker {
+     }
+     private fun schedule(context:Context) {
+         main.removeCallbacks(tick)
+-        if(attached!=null) main.postDelayed(tick,UpdatePolicy.delay(ZonedDateTime.now(),Prefs(context).raw.getLong(ATTEMPT,0),Prefs(context).schedule))
++        if(attached!=null) main.postDelayed(tick,UpdatePolicy.delay(ZonedDateTime.now(),Prefs(context).raw.getLong(ATTEMPT,0),Schedule(night=false)))
+     }
+     fun check(context:Context,manual:Boolean=true) {
+         val app=context.applicationContext
+         if(active!=null) return
+         val prefs=Prefs(app); val now=ZonedDateTime.now()
+-        if(!UpdatePolicy.allowed(now,prefs.raw.getLong(ATTEMPT,0),ProxyRuntime.transport!=null,manual,prefs.schedule)) {
++        if(!UpdatePolicy.allowed(now,prefs.raw.getLong(ATTEMPT,0),ProxyRuntime.transport!=null,manual,Schedule(night=false))) {
+             schedule(app); return
+         }
+         prefs.raw.edit().putLong(ATTEMPT,now.toInstant().toEpochMilli()).apply()
+         val check=Check(manual); active=check; message="Проверка обновлений…"
+         val timeout=Runnable { if(active===check) { cancel(check); schedule(app) } }
+-        val limit=if(manual) 25_000L else minOf(25_000L,prefs.schedule.windowMillis(now))
++        val limit=25_000L
+         main.postDelayed(timeout,limit)
+         thread(name="autoproxy-update",isDaemon=true) {
+             val result=runCatching { check.http.fetch() }
+diff --git a/app/src/test/java/io/github/vldik/autoproxy/SessionPolicyTest.kt b/app/src/test/java/io/github/vldik/autoproxy/SessionPolicyTest.kt
+new file mode 100644
+index 0000000..00660d4
+--- /dev/null
++++ b/app/src/test/java/io/github/vldik/autoproxy/SessionPolicyTest.kt
+@@ -0,0 +1,17 @@
++package io.github.vldik.autoproxy
++import org.junit.Assert.*
++import org.junit.Test
++class SessionPolicyTest {
++    @Test fun expiresAfterThirtyMinutes() {
++        val start=123456L
++        val deadline=SessionPolicy.deadline(start)
++        assertEquals(1800000L,SessionPolicy.remaining(deadline,start))
++        assertEquals(1L,SessionPolicy.remaining(deadline,deadline-1))
++        assertEquals(0L,SessionPolicy.remaining(deadline,deadline))
++        assertEquals(0L,SessionPolicy.remaining(deadline,deadline+100))
++    }
++    @Test fun noActiveTimerAndClockBounds() {
++        assertEquals(0L,SessionPolicy.remaining(0,2000))
++        assertEquals(SessionPolicy.DURATION,SessionPolicy.remaining(9999999,100))
++    }
++}
+diff --git a/docs/CHANGELOG.md b/docs/CHANGELOG.md
+index 841ac4c..0b59295 100644
+--- a/docs/CHANGELOG.md
++++ b/docs/CHANGELOG.md
+@@ -1,5 +1,12 @@
+ # Изменения AutoProxy
+ 
++## 0.2.6 — новый интерфейс
++
++- Экономичный режим: один сеанс 30 минут с обратным отсчётом, без расписания.
++- Постоянный режим сохранён; сетевое ядро и подпись неизменны.
++- Яркий экран, диагностика, ручная проверка обновлений и квадратная кнопка поддержки.
++- Проверка на реальном телефоне предстоит.
++
+ ## 0.2.5 — автоматическое обновление ядра
+ 
+ - Сетевое ядро Regstar2 TgWsProxy обновлено до 1.11.11; исходники точного commit приложены.
+diff --git a/docs/QUICK_START.md b/docs/QUICK_START.md
+index 8f14c1f..611e903 100644
+--- a/docs/QUICK_START.md
++++ b/docs/QUICK_START.md
+@@ -14,20 +14,16 @@
+ 
+ | Режим | Работа |
+ |---|---|
+-| Экономичный | По умолчанию окно на 2 минуты с интервалом 30 минут, ночная пауза 00:00–07:00 по времени телефона. Между окнами сообщения могут задерживаться. Настройки можно изменить. |
+-| Постоянный | Работает до «Отключить», восстанавливается после завершения системой/перезагрузки в пределах ограничений Android. |
++| Экономичный | Один запуск на 30 минут, затем отключение. Для нового сеанса нажмите «Подключить». |
++| Постоянный | Работает до «Отключить», в пределах ограничений Android. |
+ 
+-При обновлении со старого «Ручного» выбирается выключенный «Постоянный»: для начала работы нажмите «Подключить». Остальные настройки сохраняются.
+-
+-«Подключить сейчас» доступно в экономичном режиме: временное окно откроется и ночью, после него продолжится расписание. «Отключить» выключает автоматические подключения до следующего включения.
+-
+-Android может задерживать фоновые окна. Точное время доставки и расход батареи зависят также от Telegram, сети и настроек телефона. Процент экономии батареи пока не измерен.
++Расписания и повторных окон больше нет. Android может задерживать выключение при глубоком сне. После обновления старый экономичный режим выключен; постоянный и локальный секрет сохраняются.
+ 
+ ## Обновления
+ 
+ Канал обновлений опубликован: https://github.com/vldik-hue/AutoProxy/releases/latest . Наличие новой версии можно проверить в AutoProxy в блоке «Обновления».
+ 
+-После подключения канала приложение проверяет новую версию раз в сутки внутри уже работающего дневного подключения. Есть кнопка ручной проверки. Новую версию нужно скачать по нажатию, затем нажать «Установить обновление». Перед установкой сверяются SHA-256 файла, версия, приложение и сертификат. Android отдельно попросит разрешение на установку из AutoProxy и подтверждение обновления.
++После подключения канала приложение проверяет новую версию раз в сутки внутри уже работающего подключения. Есть кнопка ручной проверки. Новую версию нужно скачать по нажатию, затем нажать «Установить обновление». Перед установкой сверяются SHA-256 файла, версия, приложение и сертификат. Android отдельно попросит разрешение на установку из AutoProxy и подтверждение обновления.
+ 
+ Во время загрузки оставьте AutoProxy открытым. Загрузку можно отменить; после завершения процесса её может потребоваться повторить. Автоматического скачивания APK и незаметной установки нет.
+ 
+diff --git a/scripts/build.py b/scripts/build.py
+index 5e1acb5..9f56618 100644
+--- a/scripts/build.py
++++ b/scripts/build.py
+@@ -15,7 +15,7 @@ if hasattr(sys.stdout, 'reconfigure'):
+     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+ parser = argparse.ArgumentParser()
+ parser.add_argument('--debug', action='store_true', help='Build test APK instead of personally signed release')
+-parser.add_argument('--version-code', type=int, default=8)
++parser.add_argument('--version-code', type=int, default=9)
+ parser.add_argument('--skip-checks', action='store_true')
+ parser.add_argument('--native-from-source', action='store_true', help='Recompile the pinned GPL Go core with Go and ANDROID_NDK_HOME')
+ args = parser.parse_args()
