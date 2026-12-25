@@ -115,8 +115,8 @@ def check(work,plan_file,verify=False,app_patch=False):
     if not current_core:
         current_core=extract_current(current,manifest,work);extracted=True
     if current_core['upstream']!=UPSTREAM: raise ValueError('Unexpected core project')
-    if app_patch and manifest['versionName']!='0.2.5':
-        raise ValueError('UI patch requires exact base 0.2.5; latest was not changed')
+    if app_patch and manifest['versionName']!='0.2.6':
+        raise ValueError('UI patch requires exact base 0.2.6; latest was not changed')
     upgrade=not app_patch and core_version>version(current_core['version'])
     build=upgrade or verify or app_patch
     if build and not extracted: extract_current(current,manifest,work)
@@ -245,7 +245,7 @@ def stage(work,plan_file):
         text=re.sub(r'\A# AutoProxy[^\n]*','# AutoProxy '+plan['versionName'],text,count=1)
         readme.write_text(text,encoding='utf-8')
     if plan.get('app_patch'):
-        patch=CONTROL/'patches/app-0.2.6.patch'
+        patch=CONTROL/'patches/app-0.2.7.patch'
         for extra in (['--dry-run'],[]):
             subprocess.run(['patch','-p1','--batch','--forward',*extra,'-i',str(patch)],cwd=work,check=True)
         build_text=(work/'app/build.gradle.kts').read_text(encoding='utf-8')
@@ -311,7 +311,7 @@ def publish(work,plan_file):
     v=plan['versionName'];core=plan['verification']['upstream']['version']
     body=f'**[⬇ Скачать AutoProxy для Android (APK)](https://github.com/{REPO}/releases/download/v{v}/AutoProxy.apk)**\n\nБесплатный прокси для Telegram. Android 8.0+, ARM64.\n\nУстановите APK поверх прежней версии → «Подключить» → «Добавить прокси в Telegram». Настройки сохраняются.\n\nОбновлено сетевое ядро до {core}.\n\n<details>\n<summary>Исходники и сведения о проверках</summary>\n\n[Соответствующий исходный код и GPL](https://github.com/{REPO}/releases/download/v{v}/AutoProxy-{v}-source.zip). Для установки архив не требуется.\n\nАвтоматическая сборка прошла {plan["verification"]["tests"]} JVM-тестов, lint и проверку подписи. На реальном телефоне этот выпуск не испытан. Соединение зависит от сети; Android может задерживать фоновые окна.\n\nЯдро: https://github.com/{UPSTREAM}/releases/tag/v{core}\n\n</details>\n\n<!-- AutoProxy automatic run {os.environ.get("GITHUB_RUN_ID","local")} -->'
     if plan.get('app_patch'):
-        body=body.replace(f'Обновлено сетевое ядро до {core}.','Новый интерфейс: экономичный режим на 30 минут без расписания, постоянный режим, диагностика и поддержка. Сетевое ядро '+core+' не изменено.').replace('Android может задерживать фоновые окна.','Android может задерживать выключение таймера в глубоком сне.')
+        body=body.replace(f'Обновлено сетевое ядро до {core}.','Кнопка поддержки перенесена сразу под добавление прокси в Telegram. Обновления и диагностика расположены ниже. Режимы названы «На 30 минут» и «Постоянно». Сетевое ядро '+core+' не изменено.').replace('Android может задерживать фоновые окна.','Android может задерживать выключение таймера в глубоком сне.')
     release=None
     try:
         release=api('POST','/repos/'+REPO+'/releases',{'tag_name':'v'+v,'name':'AutoProxy '+v,'body':body,'draft':True,'prerelease':False})

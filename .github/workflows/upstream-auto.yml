@@ -5,11 +5,11 @@ on:
     - cron: '17 6 * * *'
   push:
     branches: [main]
-    paths: ['patches/app-0.2.6.patch']
+    paths: ['patches/app-0.2.7.patch']
   workflow_dispatch:
     inputs:
       app_patch:
-        description: Build the reviewed 0.2.6 UI patch against 0.2.5
+        description: Build the reviewed 0.2.7 UI patch against 0.2.6
         type: boolean
         default: false
       verify_build:

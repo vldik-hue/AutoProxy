@@ -1,0 +1,162 @@
+--- a/app/src/main/java/io/github/vldik/autoproxy/MainActivity.kt
++++ b/app/src/main/java/io/github/vldik/autoproxy/MainActivity.kt
+@@ -61,8 +61,8 @@
+         }
+         label(status,"Режим работы",14,ink,true)
+         val modes=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; status.addView(this) }
+-        economy=button(modes,"Экономичный\n30 минут",true) { choose(Mode.ECONOMY) }
+-        always=button(modes,"Постоянный\nБез таймера",true) { choose(Mode.ALWAYS) }
++        economy=button(modes,"На 30 минут",true) { choose(Mode.ECONOMY) }
++        always=button(modes,"Постоянно",true) { choose(Mode.ALWAYS) }
+         connect=button(status,"Подключить") {
+             if(ProxyRuntime.transport!=null || prefs.enabled) ProxyService.disconnect(this) else ProxyService.connect(this)
+             refresh()
+@@ -71,11 +71,13 @@
+             try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(prefs.config.tgLink()))) }
+             catch (_: ActivityNotFoundException) { Toast.makeText(this,"Telegram не найден. Адрес 127.0.0.1, порт ${Prefs.PORT}",Toast.LENGTH_LONG).show() }
+         }.background=rounded(blue)
+-        val info=card()
+-        label(info,"Диагностика соединения",18,ink,true)
+-        route=label(info,"—",15,ink)
+-        timing=label(info,"",13,muted)
+-        button(info,"Подробнее") { diagnostics() }
++        supportButton=Button(this).apply {
++            text="♥\nПоддержать\nпроект\nAutoProxy"; isAllCaps=false; textSize=16f; setTextColor(Color.WHITE)
++            setTypeface(null,Typeface.BOLD); setPadding(dp(8),dp(8),dp(8),dp(8))
++            background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(Color.rgb(191,57,124),Color.rgb(114,66,220))).apply { cornerRadius=dp(24).toFloat() }
++            root.addView(this,LinearLayout.LayoutParams(dp(140),dp(140)).apply { gravity=Gravity.CENTER_HORIZONTAL; topMargin=dp(14) })
++            setOnClickListener { SupportUi(this@MainActivity).open() }
++        }
+         val updates=card()
+         label(updates,"Обновления · ${installed.name}",17,ink,true).apply {
+             setOnClickListener { runCatching { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/vldik-hue/AutoProxy/releases/latest"))) } }
+@@ -92,15 +94,13 @@
+             }
+         }
+         cancelDownload=button(updates,"Отменить загрузку") { UpdateInstaller.cancel(); refresh() }
+-        supportButton=Button(this).apply {
+-            text="♥\nПоддержать\nпроект\nAutoProxy"; isAllCaps=false; textSize=16f; setTextColor(Color.WHITE)
+-            setTypeface(null,Typeface.BOLD); setPadding(dp(8),dp(8),dp(8),dp(8))
+-            background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(Color.rgb(191,57,124),Color.rgb(114,66,220))).apply { cornerRadius=dp(24).toFloat() }
+-            root.addView(this,LinearLayout.LayoutParams(dp(140),dp(140)).apply { gravity=Gravity.CENTER_HORIZONTAL; topMargin=dp(22) })
+-            setOnClickListener { SupportUi(this@MainActivity).open() }
+-        }
++        val info=card()
++        label(info,"Диагностика соединения",18,ink,true)
++        route=label(info,"—",15,ink)
++        timing=label(info,"",13,muted)
++        button(info,"Подробнее") { diagnostics() }
+         label(root,"Как пользоваться",15,ink,true).setPadding(0,dp(22),0,dp(5))
+-        label(root,"Выберите режим → Подключить → Добавить прокси в Telegram (один раз). Экономичный режим выключится через 30 минут. Постоянный работает до отключения.",13,muted)
++        label(root,"Выберите режим → Подключить → Добавить прокси в Telegram (один раз). Режим «На 30 минут» отключает прокси по таймеру. «Постоянно» работает до отключения.",13,muted)
+         refresh()
+     }
+     private fun choose(mode:Mode) {
+--- a/app/src/main/java/io/github/vldik/autoproxy/Policy.kt
++++ b/app/src/main/java/io/github/vldik/autoproxy/Policy.kt
+@@ -2,7 +2,7 @@
+ 
+ import java.time.ZonedDateTime
+ 
+-enum class Mode(val title: String) { ECONOMY("Экономичный"), ALWAYS("Постоянный") }
++enum class Mode(val title: String) { ECONOMY("На 30 минут"), ALWAYS("Постоянно") }
+ 
+ object SessionPolicy {
+     const val DURATION=30*60_000L
+--- a/app/src/main/java/io/github/vldik/autoproxy/Runtime.kt
++++ b/app/src/main/java/io/github/vldik/autoproxy/Runtime.kt
+@@ -142,7 +142,7 @@
+             if(prefs.mode==Mode.ECONOMY) prefs.enabled=false
+             stopSelf(); return START_NOT_STICKY
+         }
+-        startForeground(Notices.ID,Notices.notification(this,if(prefs.mode==Mode.ECONOMY) "Экономичный · на 30 минут" else "Постоянный режим"))
++        startForeground(Notices.ID,Notices.notification(this,if(prefs.mode==Mode.ECONOMY) "Сеанс на 30 минут" else "Постоянное подключение"))
+         LegacySchedule.cancel(this)
+         EconomyTimer.cancel(this)
+         main.removeCallbacksAndMessages(null)
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -7,8 +7,8 @@
+         applicationId = "io.github.vldik.autoproxy"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = providers.gradleProperty("versionCode").orElse("9").get().toInt()
+-        versionName = "0.2.6"
++        versionCode = providers.gradleProperty("versionCode").orElse("10").get().toInt()
++        versionName = "0.2.7"
+         ndk { abiFilters.add("arm64-v8a") }
+     }
+     signingConfigs {
+--- a/scripts/build.py
++++ b/scripts/build.py
+@@ -15,7 +15,7 @@
+     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+ parser = argparse.ArgumentParser()
+ parser.add_argument('--debug', action='store_true', help='Build test APK instead of personally signed release')
+-parser.add_argument('--version-code', type=int, default=9)
++parser.add_argument('--version-code', type=int, default=10)
+ parser.add_argument('--skip-checks', action='store_true')
+ parser.add_argument('--native-from-source', action='store_true', help='Recompile the pinned GPL Go core with Go and ANDROID_NDK_HOME')
+ args = parser.parse_args()
+--- a/docs/CHANGELOG.md
++++ b/docs/CHANGELOG.md
+@@ -1,4 +1,12 @@
+ # Изменения AutoProxy
++
++## 0.2.7 — порядок кнопок и понятные названия режимов
++
++- Кнопка «Поддержать проект AutoProxy» перенесена сразу под добавление прокси в Telegram.
++- Обновления и диагностика расположены ниже кнопки поддержки.
++- Режимы названы «На 30 минут» и «Постоянно»; подписи в уведомлении и инструкции согласованы.
++- Работа таймера, сетевое ядро 1.11.11, настройки, банковская ссылка и подпись приложения сохранены.
++- Экономия батареи не измерялась; название режима описывает длительность сеанса.
+ 
+ ## 0.2.6 — новый интерфейс
+ 
+--- a/docs/QUICK_START.md
++++ b/docs/QUICK_START.md
+@@ -7,17 +7,17 @@
+ 1. Скачайте `AutoProxy.apk` и откройте через файловый менеджер: «Мои файлы → Загрузки».
+ 2. Если Android запросит разрешение на установку из этого файлового менеджера, предоставьте его и вернитесь к APK.
+ 3. Если AutoProxy уже установлен, устанавливайте поверх него. Удаление старой версии стирает настройки; для обычного обновления удалять её не требуется.
+-4. Откройте AutoProxy, разрешите уведомления, выберите «Постоянный» и нажмите «Подключить».
++4. Откройте AutoProxy, разрешите уведомления, выберите «Постоянно» и нажмите «Подключить».
+ 5. Нажмите «Добавить прокси в Telegram», подтвердите запись и включите её в Telegram. Адрес `127.0.0.1`, порт `20843`; секрет подставляется приложением. Для нескольких аккаунтов проверьте сообщения в каждом.
+ 
+ ## Какой режим выбрать
+ 
+ | Режим | Работа |
+ |---|---|
+-| Экономичный | Один запуск на 30 минут, затем отключение. Для нового сеанса нажмите «Подключить». |
+-| Постоянный | Работает до «Отключить», в пределах ограничений Android. |
++| На 30 минут | Один запуск на 30 минут, затем отключение. Для нового сеанса нажмите «Подключить». |
++| Постоянно | Работает до «Отключить», в пределах ограничений Android. |
+ 
+-Расписания и повторных окон больше нет. Android может задерживать выключение при глубоком сне. После обновления старый экономичный режим выключен; постоянный и локальный секрет сохраняются.
++Расписания и повторных окон больше нет. Android может задерживать выключение при глубоком сне. Названия режимов описывают время работы; экономия батареи не измерялась. При обновлении с 0.2.6 выбранный режим и локальный секрет сохраняются.
+ 
+ ## Обновления
+ 
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,6 @@
+-# AutoProxy 0.2.6
++# AutoProxy 0.2.7
++
++Кнопка поддержки расположена сразу после добавления прокси в Telegram. Ниже — обновления и диагностика. Режимы называются «На 30 минут» и «Постоянно»; сетевое ядро 1.11.11 и логика подключения сохранены. Актуальная инструкция: [QUICK_START.md](docs/QUICK_START.md).
+ 
+ Android-приложение для Telegram: `127.0.0.1:20843`, русский интерфейс, два режима (30 минут или постоянно) и плитка шторки. Без root и системного VPN, бюджет сервисов — 0 рублей. Android 8.0+, ARM64, включая Samsung Galaxy S24 FE.
+ 
+@@ -6,9 +8,9 @@
+ 
+ ## Установка и обновление
+ 
+-1. Откройте `dist/AutoProxy-0.2.4-personal.apk` через Samsung «Мои файлы → Загрузки».
+-2. Установите поверх AutoProxy 0.2.3/0.2.2/0.2.1/0.2.0/0.1.x. Application ID, личная подпись, настройки, порт и локальный секрет сохраняются; versionCode теперь 7. Удалять приложение не нужно.
+-3. Для первой проверки: Постоянный → Подключить → подождать 40–60 секунд. Если нужно, нажмите «Добавить прокси в Telegram» и подтвердите запись. Проверьте оба аккаунта и медиа.
++1. Откройте `AutoProxy.apk` через Samsung «Мои файлы → Загрузки».
++2. Установите поверх прежнего AutoProxy. Application ID, личная подпись, настройки, порт и локальный секрет сохраняются; versionCode теперь 10. Удалять приложение не нужно.
++3. Для первой проверки: Постоянно → Подключить → подождать 40–60 секунд. Если нужно, нажмите «Добавить прокси в Telegram» и подтвердите запись. Проверьте оба аккаунта и медиа.
+ 4. При ошибке: «Диагностика соединения → Скопировать». Журнал находится в памяти, не отправляется автоматически и не содержит локальный secret или авторизацию Telegram.
+ 
+ Рабочий TgWsProxy пользователя на 1443, страница, бот и их репозитории не изменялись. Они сохраняются как резерв. В Telegram нужно явно выбрать прокси AutoProxy на 20843.
