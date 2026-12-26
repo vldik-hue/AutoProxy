@@ -1,10 +1,10 @@
 {
   "schema": "autoproxy-core-check-v1",
-  "checked_at": "2026-12-25T13:43:40.506509+00:00",
+  "checked_at": "2026-12-26T12:59:12.947555+00:00",
   "phase": "discovery",
   "autoproxy_version": "0.2.7",
   "embedded_core": "1.11.11",
   "upstream_version": "1.11.11",
   "update_available": false,
-  "workflow_run": "51794248770"
+  "workflow_run": "51951096498"
 }
